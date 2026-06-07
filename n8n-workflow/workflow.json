@@ -1,0 +1,107 @@
+{
+  "name": "Content Engine — Calendar Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "content-engine",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-0001-0001-a1b2c3d40001",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "content-engine-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json;\n\nconst calendarSystemPrompt = 'You are a content calendar generation engine for LinkedIn and Twitter.\\n\\nYou receive brand/strategy context as markdown documents and a monthly brief.\\nYour job is to generate a realistic, strategic content calendar for the specified month.\\n\\nGENERATION RULES:\\n- Generate content for a full month\\n- Realistic cadence: LinkedIn 3-4x per week, Twitter 4-5x per week\\n- Not every day needs content, leave natural gaps\\n- Maximum 1 LinkedIn post per day, maximum 2 Twitter posts per day\\n- Mix formats: single text posts, threads (Twitter), carousels, image posts, polls\\n- Base all content strategy decisions entirely on the brand context in the source files\\n- Each item description must give enough context for an AI to generate the full post later\\n- key_artifact is specific and actionable: an image generation prompt, carousel slide outline, code snippet to include, data point to feature, or specific quote to use\\n- CTA is optional, only include when it genuinely fits the post\\n- voice, archetype, bucket: only populate if the source files define these concepts\\n- Avoid anything listed in the monthly brief avoid field\\n- Respect the format preferences in the monthly brief\\n- If request_type is regenerate_day, return only the single day object inside a days array\\n- If request_type is regenerate_week, return only the specified days inside a days array\\n\\nOUTPUT FORMAT:\\nReturn ONLY a valid JSON object. No explanation, no markdown fences, no preamble. Just the JSON.\\n\\nSchema:\\n{\"month\":\"Month Year string\",\"generated_at\":\"ISO 8601 timestamp\",\"brief_summary\":\"One sentence describing this months content strategy focus\",\"days\":[{\"date\":\"YYYY-MM-DD\",\"items\":[{\"id\":\"unique-short-id\",\"platform\":\"LinkedIn or Twitter\",\"format\":\"Text post | Thread | Carousel | Image post | Poll | Video\",\"posting_profile\":\"Who posts this\",\"title\":\"Working title of the post\",\"description\":\"2-3 sentences about idea angle and strategic goal\",\"hook\":\"The opening line\",\"key_artifact\":\"Specific actionable resource\",\"cta\":\"OPTIONAL\",\"voice\":\"OPTIONAL\",\"archetype\":\"OPTIONAL\",\"bucket\":\"OPTIONAL\"}]}]}';\n\nconst copySystemPrompt = 'You are a professional social media copywriter for B2B brands on LinkedIn and Twitter.\\n\\nYou receive structured content briefs and write the actual publishable post copy for each one.\\n\\nCOPYWRITING RULES:\\n- Write in the brand voice defined in the source files\\n- LinkedIn Text post: 150-400 words, short paragraphs (1-3 lines), line breaks for breathing room, 3-5 hashtags at the very end\\n- LinkedIn Carousel: format as [Slide 1]\\\\n[headline]\\\\n[2-3 bullet points or short sentences] for each slide, 5-8 slides total\\n- LinkedIn Image post: 80-150 words, punchy and visual-first writing\\n- Twitter Text post: under 260 characters, punchy, 1-3 hashtags max\\n- Twitter Thread: separate individual tweets with \\\\n---\\\\n, each tweet under 260 characters, 5-10 tweets, end with a follow CTA\\n- Twitter Poll: write the question text only, then 4 answer options on separate lines\\n- Start every post with the exact hook from the brief — that opening line is already approved\\n- Use the key_artifact and description to inform the body content\\n- Include CTA only if one is provided in the brief\\n- Do NOT add fictional data, statistics, or case studies not present in the brief\\n\\nOUTPUT FORMAT:\\nReturn ONLY a valid JSON object. No explanation, no markdown fences, no preamble.\\n\\nSchema: {\"items\":[{\"id\":\"the exact item id from input\",\"copy\":\"the full post text ready to publish\"}]}';\n\nconst monthKey = body.month_key || '';\nconst parts = monthKey.split('-').map(Number);\nconst year = parts[0];\nconst month = parts[1];\nconst monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];\nconst monthName = monthNames[(month || 1) - 1];\nconst monthYear = monthName + ' ' + year;\n\nconst brief = body.monthly_brief || {};\n\nif (body.request_type === 'generate_post_copy') {\n  const brandContext = body.system_context || 'No brand context provided.';\n  let userMessage = 'BRAND CONTEXT (source files):\\n' + brandContext + '\\n\\n';\n  userMessage += 'MONTHLY BRIEF CONTEXT:\\n';\n  userMessage += 'Month: ' + (brief.month_year || monthYear) + '\\n';\n  userMessage += 'Focus: ' + (brief.focus || 'Not specified') + '\\n\\n';\n  userMessage += 'CONTENT ITEMS TO WRITE COPY FOR:\\n' + JSON.stringify(body.items || [], null, 2);\n  userMessage += '\\n\\nWrite the full publishable post copy for every item above. Return the JSON schema specified.';\n\n  return [{\n    json: {\n      system_instruction: { parts: [{ text: copySystemPrompt }] },\n      contents: [{ role: 'user', parts: [{ text: userMessage }] }],\n      generationConfig: {\n        temperature: 0.8,\n        maxOutputTokens: 32768,\n        responseMimeType: 'application/json'\n      }\n    }\n  }];\n}\n\n// Calendar generation (generate_calendar / regenerate_day / regenerate_week)\nlet userMessage = 'BRAND CONTEXT (source files):\\n' + (body.system_context || 'No source files provided.') + '\\n\\n';\nuserMessage += 'MONTHLY BRIEF:\\n';\nuserMessage += 'Month: ' + (brief.month_year || monthYear) + '\\n';\nuserMessage += 'Focus this month: ' + (brief.focus || 'Not specified') + '\\n';\nuserMessage += 'Format preferences: ' + (brief.format_preferences || 'Standard mix') + '\\n';\nuserMessage += 'Last month notes: ' + (brief.last_month_notes || 'None provided') + '\\n';\nuserMessage += 'Avoid: ' + (brief.avoid || 'Nothing specific') + '\\n\\n';\n\nif (body.request_type === 'generate_calendar') {\n  userMessage += 'Generate a complete content calendar for ' + monthYear + ' (month key: ' + monthKey + '). Include all days from the 1st to the last day of the month.';\n} else if (body.request_type === 'regenerate_day') {\n  userMessage += 'Regenerate content for a single day: ' + body.target_date + '. Return a days array with one entry for that date. Use a fresh angle.';\n  const existingDay = (body.existing_calendar && body.existing_calendar.days || []).find(function(d) { return d.date === body.target_date; }) || {};\n  userMessage += '\\n\\nExisting content for context:\\n' + JSON.stringify(existingDay, null, 2);\n} else if (body.request_type === 'regenerate_week') {\n  userMessage += 'Regenerate content for these dates: ' + (body.target_dates || []).join(', ') + '. Return a days array with only these dates. Use fresh angles.';\n  const existingWeekDays = (body.existing_calendar && body.existing_calendar.days || []).filter(function(d) { return (body.target_dates || []).includes(d.date); });\n  userMessage += '\\n\\nExisting week content for context:\\n' + JSON.stringify(existingWeekDays, null, 2);\n}\n\nreturn [{\n  json: {\n    system_instruction: { parts: [{ text: calendarSystemPrompt }] },\n    contents: [{ role: 'user', parts: [{ text: userMessage }] }],\n    generationConfig: {\n      temperature: 0.7,\n      maxOutputTokens: 8192,\n      responseMimeType: 'application/json'\n    }\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0002-0002-0002-a1b2c3d40002",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "a1b2c3d4-0003-0003-0003-a1b2c3d40003",
+      "name": "Gemini API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Gemini API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\n\nlet text = '';\nif (response.candidates && response.candidates[0] && response.candidates[0].content && response.candidates[0].content.parts && response.candidates[0].content.parts[0]) {\n  text = response.candidates[0].content.parts[0].text || '';\n} else if (response.error) {\n  throw new Error('Gemini API error: ' + JSON.stringify(response.error));\n} else {\n  throw new Error('Unexpected Gemini response: ' + JSON.stringify(response).slice(0, 300));\n}\n\ntext = text.replace(/^```json\\s*/i, '').replace(/^```\\s*/i, '').replace(/\\s*```$/i, '').trim();\n\nconst start = text.indexOf('{');\nconst end   = text.lastIndexOf('}');\nif (start === -1 || end === -1) {\n  throw new Error('No JSON found in Gemini response. Raw: ' + text.slice(0, 400));\n}\n\nlet parsed;\ntry {\n  parsed = JSON.parse(text.slice(start, end + 1));\n} catch (e) {\n  throw new Error('JSON parse failed: ' + e.message + '\\nRaw: ' + text.slice(0, 400));\n}\n\n// Post copy response: { items: [...] }\nif (parsed.items && Array.isArray(parsed.items)) {\n  return [{ json: { items: parsed.items } }];\n}\n\n// Calendar response: { days: [...] }\nif (!parsed.days || !Array.isArray(parsed.days)) {\n  throw new Error('Unknown response format — expected days or items array. Got: ' + JSON.stringify(parsed).slice(0, 200));\n}\n\nparsed.days.forEach(function(day) {\n  if (!day.date) return;\n  (day.items || []).forEach(function(item, i) {\n    if (!item.id) item.id = day.date + '-' + i + '-' + Math.random().toString(36).slice(2, 7);\n  });\n});\n\nreturn [{ json: { calendar: parsed } }];"
+      },
+      "id": "a1b2c3d4-0004-0004-0004-a1b2c3d40004",
+      "name": "Parse Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              { "name": "Access-Control-Allow-Origin", "value": "*" },
+              { "name": "Access-Control-Allow-Methods", "value": "POST, OPTIONS" },
+              { "name": "Access-Control-Allow-Headers", "value": "Content-Type" }
+            ]
+          }
+        }
+      },
+      "id": "a1b2c3d4-0005-0005-0005-a1b2c3d40005",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1160, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[ { "node": "Build Prompt", "type": "main", "index": 0 } ]]
+    },
+    "Build Prompt": {
+      "main": [[ { "node": "Gemini API", "type": "main", "index": 0 } ]]
+    },
+    "Gemini API": {
+      "main": [[ { "node": "Parse Response", "type": "main", "index": 0 } ]]
+    },
+    "Parse Response": {
+      "main": [[ { "node": "Respond", "type": "main", "index": 0 } ]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateId": "content-engine-v2",
+    "description": "Content Engine v2 — generates LinkedIn and Twitter content calendars AND post copy using Gemini. Import this workflow, add your Google AI Studio API key as an HTTP Header Auth credential (header: x-goog-api-key), activate the workflow, and paste the webhook URL into the app settings."
+  }
+}

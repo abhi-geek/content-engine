@@ -1,0 +1,14 @@
+# Generated content calendars
+content-calendar/*.json
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Claude Code project settings
+.claude/
+
+# Editor
+.vscode/
+*.swp
+*.swo
